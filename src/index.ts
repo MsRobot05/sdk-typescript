@@ -151,6 +151,30 @@ export class ProoflineClient extends Operations {
     throw paginationLimit("the export continues past maxPages");
   }
 
+  /**
+   * Collects every row of an export into one array by following its cursors with
+   * `iterExportPages`. A collection larger than `maxRows` (default 10,000) raises
+   * `urn:proofline:sdk:pagination-limit` instead of returning a partial export.
+   */
+  async collectExportRows(
+    parameters: ExportParameters,
+    options: { maxPages?: number; maxRows?: number } = {},
+  ): Promise<ExportPage["rows"][number][]> {
+    const maxRows = integerLimit(options.maxRows ?? 10_000, "maxRows");
+    const rows: ExportPage["rows"][number][] = [];
+    const pages = this.iterExportPages(
+      parameters,
+      options.maxPages === undefined ? {} : { maxPages: options.maxPages },
+    );
+    for await (const page of pages) {
+      for (const row of page.rows) {
+        if (rows.length >= maxRows)
+          throw paginationLimit("the export exceeds maxRows");
+        rows.push(row);
+      }
+    }
+    return rows;
+  }
   /** Reads coverage reports from disk and uploads them in one request. */
   async uploadCoverageFiles(
     parameters: UploadCoverageReportsParameters,
