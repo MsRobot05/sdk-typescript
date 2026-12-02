@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, execSync } from "node:child_process";
 import { once } from "node:events";
 import {
   cp,
@@ -1877,6 +1877,65 @@ test("export pages follow cursors with the first call's filters, refusing cycles
   );
   assert.equal(bounded.length, 2);
 });
+test("collectExportRows gathers every page and refuses to return a partial export", async (t) => {
+  const { baseUrl, calls } = await server(t, (request, response) => {
+    const url = new URL(request.url, "http://sdk.test");
+    const cursor = url.searchParams.get("cursor");
+    const next = url.pathname.endsWith("/reviews")
+      ? cursor
+        ? null
+        : "page-2"
+      : `after-${cursor ?? "start"}`;
+    response.writeHead(200, {
+      "content-type": "application/x-ndjson",
+      "x-proofline-export-version": "1",
+      "x-proofline-export-settled-until": "2026-10-25T00:00:00Z",
+      ...(next ? { "x-proofline-export-next-cursor": next } : {}),
+    });
+    response.end(`{"dataset_version":1,"page":"${cursor ?? "first"}"}\n`);
+  });
+  const client = new ProoflineClient({ baseUrl, token });
+  const query = { from: "2026-10-01T00:00:00Z", to: "2026-10-25T00:00:00Z" };
+  const reviews = { path: { org_id: orgId, dataset: "reviews" }, query };
+  const limited = (error) =>
+    error instanceof ProoflineError &&
+    error.type === "urn:proofline:sdk:pagination-limit";
+
+  const rows = await client.collectExportRows(reviews);
+  assert.deepEqual(
+    rows.map((row) => row.page),
+    ["first", "page-2"],
+  );
+  assert.equal(calls.length, 2);
+
+  const exact = await client.collectExportRows(reviews, { maxRows: 2 });
+  assert.equal(exact.length, 2);
+
+  await assert.rejects(
+    client.collectExportRows(reviews, { maxRows: 1 }),
+    limited,
+  );
+  await assert.rejects(
+    client.collectExportRows(
+      { path: { org_id: orgId, dataset: "finding_validations" }, query },
+      { maxRows: 3 },
+    ),
+    limited,
+  );
+  await assert.rejects(
+    client.collectExportRows(reviews, { maxPages: 1 }),
+    limited,
+  );
+
+  const before = calls.length;
+  for (const maxRows of [0, -1, 1.5]) {
+    await assert.rejects(
+      client.collectExportRows(reviews, { maxRows }),
+      (error) => error instanceof TypeError,
+    );
+  }
+  assert.equal(calls.length, before);
+});
 
 test("export versions follow the dataset", async (t) => {
   const served = {
@@ -2157,7 +2216,7 @@ test("a new public operation generates a callable typed client method", async (t
     },
   };
   await writeFile(join(work, "openapi.public.json"), JSON.stringify(spec));
-  execFileSync("pnpm", ["run", "generate"], { cwd: work });
+  execSync("pnpm run generate", { cwd: work });
   await writeFile(
     join(work, "src", "example-check.ts"),
     `import type { ProoflineClient } from "./index.js";
@@ -2165,7 +2224,7 @@ export async function answer(client: ProoflineClient): Promise<string> {
   return (await client.readExample({ path: { item: 7 } })).answer;
 }`,
   );
-  execFileSync("pnpm", ["run", "build"], { cwd: work });
+  execSync("pnpm run build", { cwd: work });
   const built = await import(
     pathToFileURL(join(work, "dist", "index.js")).href
   );

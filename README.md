@@ -116,6 +116,18 @@ for await (const page of client.iterExportPages({
 }
 ```
 
+collectExportRows gathers every row into one array. It follows the cursors with `iterExportPages` and takes the same `maxPages` option. It also takes `maxRows` (default 10,000). An export larger than `maxRows` throws `urn:proofline:sdk:pagination-limit` instead of returning a partial result.
+
+```ts
+const rows = await client.collectExportRows(
+  {
+    path: { org_id: process.env.PROOFLINE_ORGANIZATION_ID!, dataset: "reviews" },
+    query: { from: "2026-10-01T00:00:00Z", to: "2026-10-25T00:00:00Z" },
+  },
+  { maxRows: 5_000 },
+);
+```
+
 Set `query.cursor` to resume an export. Iteration stops only when a page has no next cursor, including after a page with no rows. An empty or repeated cursor throws `ProoflineError` with type `urn:proofline:sdk:invalid-pagination`, and the page that carries it is not yielded. The default bound is 100 pages; pass `{ maxPages }` with an integer from 1 to 1000. Running out of pages while a cursor remains throws `urn:proofline:sdk:pagination-limit`, so a partial export never looks complete.
 
 ## MCP organization selection
